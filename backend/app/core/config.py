@@ -220,7 +220,7 @@ class Settings(BaseSettings):
             raise ValueError("A strong SECRET_KEY is required in production")
 
         # Keep production restricted to the existing transactional provider.
-        if self.app_env == "production" and self.email_provider != "resend":
+        if self.app_env == "production" and self.email_provider not in {"resend","gmail"}:
             raise ValueError("Production requires EMAIL_PROVIDER=resend")
 
         if self.app_env == "production" and self.employee_pii_encryption_key is None:
