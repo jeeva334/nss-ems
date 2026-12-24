@@ -1,0 +1,8 @@
+Hello $name,
+
+An administrator created a Manpower Portal account for you.
+Set your password to activate it. This link works once and expires in $hours hours:
+
+$link
+
+If you did not expect this email, you can ignore it.

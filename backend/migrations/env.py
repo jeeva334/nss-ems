@@ -7,6 +7,7 @@ from alembic import context
 
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.url import normalize_database_url
 import app.models  # noqa: F401  (register models)
 
 # this is the Alembic Config object, which provides
@@ -16,13 +17,16 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)  # keep application loggers alive (also in tests)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-config.set_main_option('sqlalchemy.url', get_settings().database_url.replace('%','%%'))
+database_url = normalize_database_url(
+    get_settings().database_url.get_secret_value()
+).render_as_string(hide_password=False)
+config.set_main_option('sqlalchemy.url', database_url.replace('%','%%'))
 target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,

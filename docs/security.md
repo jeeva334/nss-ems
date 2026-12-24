@@ -17,6 +17,7 @@
 | Error leakage | generic 500/503 with correlation id; DB errors never returned; 422 never echoes input | `test_unhandled_error_*`, `test_database_outage_*` |
 | Transport headers | nosniff, DENY framing, no-referrer, no-store, CSP for API, HSTS (production) | `test_security_headers_present`, `test_hsts_in_production` |
 | Request abuse | 64 KB body cap (Content-Length), sanitised request ids | `test_oversized_body_rejected`, `test_request_id_is_sanitised` |
+| Email secrets | `SecretStr` settings; startup errors list setting names only; API key only in backend env; sanitized provider error codes; network guard in tests | `test_email.py` (incl. mutation-checked log/secret tests) |
 | Supply chain | `pip-audit` and `npm audit` both report 0 known vulnerabilities | run at the end of Stage 5 |
 
 ## Adding an endpoint

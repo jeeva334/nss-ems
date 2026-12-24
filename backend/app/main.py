@@ -2,26 +2,31 @@ import logging
 import re
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DBAPIError, OperationalError
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.services.email_service import describe_email_config
 from app.core.logging import configure_logging, correlation_id_var
 
 settings = get_settings()
 configure_logging(settings.log_level)
 log = logging.getLogger("app")
+log.info("email delivery configured: %s", describe_email_config(settings))  # provider + sender domain only
 access_log = logging.getLogger("access")
 
 MAX_BODY_BYTES = 64 * 1024
+MESSAGE_BODY_OVERHEAD_BYTES = 1024 * 1024
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _VALID_CID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _DOC_PATHS = ("/docs", "/openapi.json")
@@ -52,7 +57,11 @@ def _cid(request: Request) -> str | None:
 
 def _precheck(request: Request) -> JSONResponse | None:
     length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+    body_limit = MAX_BODY_BYTES
+    if (request.method == "POST" and request.url.path.startswith("/api/v1/messages/conversations/")
+            and request.url.path.endswith("/messages")):
+        body_limit = settings.message_attachment_max_bytes + MESSAGE_BODY_OVERHEAD_BYTES
+    if length and length.isdigit() and int(length) > body_limit:
         return JSONResponse(status_code=413, content=_body("payload_too_large", "Request body is too large."))
     origin = request.headers.get("origin")
     # Cookie-authenticated, state-changing requests must come from an allowed frontend origin.
@@ -68,8 +77,16 @@ def _security_headers(request: Request, response) -> None:
     h["Referrer-Policy"] = "no-referrer"
     h["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
     h["Cache-Control"] = "no-store"
-    if not request.url.path.startswith(_DOC_PATHS):
-        h["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    if settings.app_env == "production" or not request.url.path.startswith(_DOC_PATHS):
+        if request.url.path.startswith("/api/"):
+            policy = "default-src 'none'; frame-ancestors 'none'"
+        else:
+            policy = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
+        h["Content-Security-Policy"] = policy
     if settings.app_env == "production":
         h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
@@ -130,7 +147,7 @@ def _unavailable(request: Request, why: str) -> JSONResponse:
 @app.exception_handler(DBAPIError)
 async def db_error(request: Request, exc: DBAPIError):
     code = getattr(exc.orig, "sqlstate", None) or ""
-    if code.startswith("23") or code in {"40P01", "40001"}:
+    if isinstance(exc, IntegrityError) or code.startswith("23") or code in {"40P01", "40001"}:
         return JSONResponse(status_code=409, content=_body("conflict", "This change conflicts with the current state. Reload and try again."))
     if isinstance(exc, OperationalError) or code.startswith(("08", "53", "57")):
         return _unavailable(request, f"database sqlstate={code or 'none'}")
@@ -152,3 +169,18 @@ async def unhandled(request: Request, exc: Exception):
 
 
 app.include_router(api_router, prefix="/api/v1")
+
+# A production container includes the built React app and serves it on the same
+# origin as the API. Local development keeps using Vite on port 5173.
+frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if frontend_dist.is_dir():
+    class SPAStaticFiles(StaticFiles):
+        async def get_response(self, path: str, scope):
+            try:
+                return await super().get_response(path, scope)
+            except StarletteHTTPException as exc:
+                if exc.status_code != 404 or path.startswith("api/") or Path(path).suffix:
+                    raise
+                return await super().get_response("index.html", scope)
+
+    app.mount("/", SPAStaticFiles(directory=frontend_dist, html=True), name="frontend")

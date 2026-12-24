@@ -12,7 +12,9 @@ C, U = "/api/v1/clients", "/api/v1/users"
 
 
 def mk_client(c, code="ACME", name="Acme Ltd", **extra):
-    r = c.post(C, json={"client_code": code, "client_name": name, **extra})
+    payload = {"client_code": code, "client_name": name, "legal_name": f"{name} Registered", "zone": "Zone A",
+               "contact_phone": "9876543210", **extra}
+    r = c.post(C, json=payload)
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -49,11 +51,47 @@ def world(admin_client, make_user):
 
 # ---------------- client CRUD & authorization ----------------
 def test_client_create_validation_and_uniqueness(admin_client):
-    c = mk_client(admin_client, " acme-01 ", "Acme", contact_email="", contact_phone="+91 90000 00000")
-    assert c["client_code"] == "ACME-01" and c["contact_email"] is None and c["status"] == "ACTIVE" and c["manager_id"] is None
-    assert code(admin_client.post(C, json={"client_code": "acme-01", "client_name": "Other"})) == "duplicate_client_code"
-    assert admin_client.post(C, json={"client_code": "!!", "client_name": "X"}).status_code == 422
-    assert admin_client.post(C, json={"client_code": "OK1", "client_name": "X", "contact_email": "bad"}).status_code == 422
+    c = mk_client(admin_client, " acme-01 ", "Acme", contact_email="", contact_phone="(900) 000-0000")
+    assert c["client_code"] == "ACME-01" and c["reference_no"] == "ACME-01" and c["contact_email"] is None
+    assert c["status"] == "ACTIVE" and c["is_active"] is True and c["manager_id"] is None
+    assert code(admin_client.post(C, json={"client_code": "acme-01", "client_name": "Other", "legal_name": "Other Ltd",
+                                            "zone": "Zone A", "contact_phone": "9876543210"})) == "duplicate_client_code"
+    invalid = {"client_name": "Client", "legal_name": "Client Legal", "zone": "Zone A", "phone": "9876543210"}
+    assert admin_client.post(C, json={**invalid, "reference_no": "!!"}).status_code == 422
+    assert admin_client.post(C, json={**invalid, "email": "bad"}).status_code == 422
+
+
+def test_client_create_persists_requested_fields_and_uses_database_id(admin_client, db):
+    payload = {
+        "client_name": "Acme Services", "legal_name": "Acme Services Private Limited", "reference_no": "ref-2026",
+        "gstin": "27aaacr1234a1z5", "address_line1": "  1 Main Street  ", "address_line2": "Market Road",
+        "location": "Mumbai", "zone": "Zone B", "state": "Maharashtra", "pincode": "005001",
+        "email": "  OPERATIONS@Example.COM ", "phone": "(987) 654-3210", "is_active": False,
+        "services": "Security Manpower\nHousekeeping",
+    }
+    response = admin_client.post(C, json=payload)
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert created["id"] > 0
+    assert created["client_code"] == created["reference_no"] == "REF-2026"
+    assert created["legal_name"] == payload["legal_name"] and created["gstin"] == "27AAACR1234A1Z5"
+    assert created["address_line1"] == created["address"] == "1 Main Street"
+    assert created["address_line2"] == "Market Road" and created["location"] == "Mumbai"
+    assert created["zone"] == "Zone B" and created["state"] == "Maharashtra" and created["pincode"] == "005001"
+    assert created["email"] == created["contact_email"] == "operations@example.com"
+    assert created["phone"] == created["contact_phone"] == "9876543210"
+    assert created["is_active"] is False and created["status"] == "INACTIVE"
+    assert created["services"] == payload["services"]
+    stored = db.get(Client, created["id"])
+    assert stored is not None and stored.pincode == "005001" and stored.services == payload["services"]
+
+
+def test_client_create_validates_fixed_values_and_optional_fields(admin_client):
+    base = {"client_name": "Client", "legal_name": "Client Legal", "zone": "Zone C", "phone": "9876543210"}
+    assert admin_client.post(C, json=base).status_code == 201
+    for field, value in (("gstin", "BAD"), ("pincode", "12345"), ("phone", "12345"), ("zone", "Zone D"),
+                         ("state", "Atlantis")):
+        assert admin_client.post(C, json={**base, "reference_no": None, field: value}).status_code == 422, field
 
 
 def test_client_update_and_search(admin_client):
@@ -76,7 +114,8 @@ def test_only_admin_can_mutate_clients(client, make_user, world):
         t = TestClient(client.app)
         r = t.post("/api/v1/auth/login", json={"identifier": u.email, "password": PASSWORD})
         t.headers["X-CSRF-Token"] = r.json()["csrf_token"]
-        assert t.post(C, json={"client_code": "NOPE", "client_name": "No"}).status_code == 403
+        assert t.post(C, json={"reference_no": "NOPE", "client_name": "No", "legal_name": "No Legal",
+                              "zone": "Zone A", "phone": "9876543210"}).status_code == 403
         assert t.patch(f"{C}/{world.a['id']}", json={"client_name": "Hack"}).status_code == 403
         assert t.patch(f"{C}/{world.a['id']}/status", json={"status": "INACTIVE"}).status_code == 403
         assert put_mgr(t, world.a["id"], u.id).status_code == 403

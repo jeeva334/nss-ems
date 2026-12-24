@@ -94,7 +94,7 @@ def assign_client(db: Session, supervisor_id: int, client_id: int | None, actor:
             return current(db, sup.id)
         if sup.status == INACTIVE:
             raise AppError(409, "user_inactive", "Inactive Supervisors cannot be assigned.")
-        client = db.scalar(select(Client).where(Client.id == client_id).with_for_update(read=True))
+        client = db.scalar(select(Client).where(Client.id == client_id).with_for_update(read=True, of=Client))
         if client is None:
             raise AppError(404, "client_not_found", "Client not found.")
         if client.status != ACTIVE:

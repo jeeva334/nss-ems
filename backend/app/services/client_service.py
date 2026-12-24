@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import ACTIVE, ADMIN, INACTIVE, MANAGER, SUPERVISOR
 from app.core.errors import AppError, forbidden
-from app.models import AssignmentHistory, Client, SupervisorAssignment, User
+from app.models import AssignmentHistory, Client, SupervisorAssignment, User, Zone
 from app.schemas.client import ClientCreate, ClientOut, ClientUpdate, PersonBrief
 from app.services import audit_service
 from app.services.db_guard import conflict_guard
@@ -26,9 +26,10 @@ def to_out(c: Client, manager: User | None) -> ClientOut:
 def get_or_404(db: Session, client_id: int, lock: str | None = None) -> Client:
     stmt = select(Client).where(Client.id == client_id)
     if lock == "update":
-        stmt = stmt.with_for_update()
+        # Client's optional joined Zone must not be included in PostgreSQL's lock target.
+        stmt = stmt.with_for_update(of=Client)
     elif lock == "share":
-        stmt = stmt.with_for_update(read=True)
+        stmt = stmt.with_for_update(read=True, of=Client)
     c = db.scalar(stmt)
     if c is None:
         raise AppError(404, "client_not_found", "Client not found.")
@@ -63,7 +64,7 @@ def list_clients(db: Session, actor: User, q, status, manager_id, unassigned, pa
     if unassigned:
         stmt = stmt.where(Client.manager_id.is_(None))
     if status:
-        stmt = stmt.where(Client.status == status)
+        stmt = stmt.where(Client.is_active.is_(status == ACTIVE))
     if q and q.strip():
         pat = _like(q.strip())
         stmt = stmt.where(or_(Client.client_code.ilike(pat, escape="\\"), Client.client_name.ilike(pat, escape="\\")))
@@ -73,13 +74,32 @@ def list_clients(db: Session, actor: User, q, status, manager_id, unassigned, pa
 
 
 def create_client(db: Session, data: ClientCreate, actor: User) -> ClientOut:
-    if db.scalar(select(Client.id).where(Client.client_code == data.client_code)):
-        raise AppError(409, "duplicate_client_code", "A client with this code already exists.")
-    c = Client(**data.model_dump(), status=ACTIVE)
+    if data.reference_no and db.scalar(select(Client.id).where(Client.client_code == data.reference_no)):
+        raise AppError(409, "duplicate_client_code", "A client with this reference number already exists.")
+    zone = db.scalar(select(Zone).where(Zone.name == data.zone))
+    if zone is None:
+        raise AppError(422, "invalid_zone", "Select one of the supported zones.")
+    c = Client(
+        client_code=data.reference_no,
+        client_name=data.client_name,
+        legal_name=data.legal_name,
+        gstin=data.gstin,
+        address=data.address_line1,
+        address_line2=data.address_line2,
+        location=data.location,
+        zone_record=zone,
+        state=data.state,
+        pincode=data.pincode,
+        contact_name=data.contact_name,
+        contact_email=str(data.email) if data.email else None,
+        contact_phone=data.phone,
+        services=data.services,
+        is_active=data.is_active,
+    )
     with conflict_guard(db):
         db.add(c)
         db.flush()
-        audit_service.record(db, "client.create", actor.id, "client", c.id, {"client_code": c.client_code})
+        audit_service.record(db, "client.create", actor.id, "client", c.id, {"reference_no": c.client_code})
         db.commit()
     return to_out(c, None)
 
@@ -90,7 +110,19 @@ def update_client(db: Session, client: Client, data: ClientUpdate, actor: User) 
         raise AppError(422, "validation_error", "Provide at least one field to update.")
     if "client_name" in changes and changes["client_name"] is None:
         raise AppError(422, "validation_error", "Client name cannot be empty.")
+    if "legal_name" in changes and changes["legal_name"] is None:
+        raise AppError(422, "validation_error", "Legal name cannot be empty.")
+    fields = {"address_line1": "address", "email": "contact_email", "phone": "contact_phone"}
+    mapped_changes = {}
     for k, v in changes.items():
+        if k == "zone":
+            zone = db.scalar(select(Zone).where(Zone.name == v)) if v is not None else None
+            if v is not None and zone is None:
+                raise AppError(422, "invalid_zone", "Select one of the supported zones.")
+            mapped_changes["zone_record"] = zone
+        else:
+            mapped_changes[fields.get(k, k)] = str(v) if k == "email" and v is not None else v
+    for k, v in mapped_changes.items():
         setattr(client, k, v)
     audit_service.record(db, "client.update", actor.id, "client", client.id, {"fields": sorted(changes)})
     db.commit()

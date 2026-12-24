@@ -2,9 +2,9 @@ import axios from "axios";
 
 // Single API client. Auth is a HttpOnly session cookie; the CSRF token is kept in memory only.
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || "/api/v1",
+  baseURL: import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || "/api/v1",
   withCredentials: true,
-  timeout: 15000,
+  timeout: 60000, // a sleeping free-tier backend can take about a minute to wake
 });
 
 let csrfToken = null;

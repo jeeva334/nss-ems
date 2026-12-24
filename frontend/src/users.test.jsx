@@ -116,7 +116,7 @@ test("failed email delivery is reported honestly", async () => {
   renderAt("/users/new");
   await fillCreate();
   await userEvent.click(screen.getByRole("button", { name: /CREATE USER/ }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("could not be sent");
+  expect(await screen.findByRole("alert")).toHaveTextContent("invitation email was not sent");
   expect(screen.queryByText(/accepted by the email provider/)).toBeNull();
 });
 
@@ -165,7 +165,7 @@ test("pending user can resend invitation; delivery failure is surfaced", async (
   users.sendInvitation.mockResolvedValue({ delivery: { status: "failed", provider: "resend", error: "provider_http_503" } });
   renderAt("/users/8");
   await userEvent.click(await screen.findByRole("button", { name: "Resend invitation" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("email delivery failed");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the email was not sent");
 });
 
 test("activation page reads token from the URL fragment and activates", async () => {

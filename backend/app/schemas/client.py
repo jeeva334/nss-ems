@@ -1,75 +1,222 @@
 import re
 from datetime import datetime
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.schemas.user import normalize_mobile
+from app.core.constants import CLIENT_ZONES, INDIAN_STATES_UTS
+
+GSTIN_PATTERN = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+PINCODE_PATTERN = re.compile(r"^[0-9]{6}$")
+PHONE_PATTERN = re.compile(r"^[6-9][0-9]{9}$")
 
 
 def _blank_to_none(v):
     return None if isinstance(v, str) and not v.strip() else v
 
 
-class ClientFields(BaseModel):
-    client_name: str = Field(min_length=2, max_length=200)
-    address: str | None = Field(default=None, max_length=500)
-    contact_name: str | None = Field(default=None, max_length=150)
-    contact_email: EmailStr | None = None
-    contact_phone: str | None = None
+def normalize_indian_mobile(value: str) -> str:
+    digits = re.sub(r"[\s\-()]", "", value)
+    if not PHONE_PATTERN.fullmatch(digits):
+        raise ValueError("Enter a valid 10-digit Indian mobile number.")
+    return digits
 
-    @field_validator("address", "contact_name", "contact_email", "contact_phone", mode="before")
+
+class ClientFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    client_name: str = Field(min_length=2, max_length=200)
+    legal_name: str = Field(min_length=2, max_length=200)
+    # Backward-compatible aliases reuse the existing unique client_code column.
+    reference_no: str | None = Field(default=None, max_length=30,
+                                     validation_alias=AliasChoices("reference_no", "client_code"))
+    gstin: str | None = Field(default=None, max_length=15)
+    address_line1: str | None = Field(default=None, max_length=500,
+                                       validation_alias=AliasChoices("address_line1", "address"))
+    address_line2: str | None = Field(default=None, max_length=500)
+    location: str | None = Field(default=None, max_length=150)
+    zone: str = Field(min_length=1, max_length=20)
+    state: str | None = Field(default=None, max_length=50)
+    pincode: str | None = Field(default=None, max_length=6)
+    email: EmailStr | None = Field(default=None,
+                                   validation_alias=AliasChoices("email", "contact_email"))
+    phone: str = Field(validation_alias=AliasChoices("phone", "contact_phone"))
+    is_active: bool = True
+    services: str | None = Field(default=None, max_length=2000)
+    # Kept for older API clients; the Add Client form does not collect a contact person.
+    contact_name: str | None = Field(default=None, max_length=150)
+
+    @field_validator("reference_no", "gstin", "address_line1", "address_line2", "location", "state", "pincode",
+                     "email", "services", "contact_name", mode="before")
     @classmethod
     def _blank(cls, v):
         return _blank_to_none(v)
 
-    @field_validator("contact_phone")
+    @field_validator("client_name", "legal_name")
     @classmethod
-    def _phone(cls, v):
-        return normalize_mobile(v) if v else v
-
-    @field_validator("client_name")
-    @classmethod
-    def _name(cls, v):
+    def _required_names(cls, v):
         v = v.strip()
         if len(v) < 2:
-            raise ValueError("Enter the client name.")
+            raise ValueError("Enter at least 2 characters.")
         return v
+
+    @field_validator("reference_no")
+    @classmethod
+    def _reference(cls, v):
+        if v is None:
+            return v
+        v = v.strip().upper()
+        if len(v) < 2 or not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,29}", v):
+            raise ValueError("Use 2-30 letters, digits, hyphens or underscores.")
+        return v
+
+    @field_validator("gstin")
+    @classmethod
+    def _gstin(cls, v):
+        if v is None:
+            return v
+        v = v.strip().upper()
+        if not GSTIN_PATTERN.fullmatch(v):
+            raise ValueError("Enter a valid 15-character GSTIN.")
+        return v
+
+    @field_validator("zone")
+    @classmethod
+    def _zone(cls, v):
+        v = v.strip()
+        if v not in CLIENT_ZONES:
+            raise ValueError("Select a supported zone.")
+        return v
+
+    @field_validator("state")
+    @classmethod
+    def _state(cls, v):
+        if v is not None:
+            v = v.strip()
+            if v not in INDIAN_STATES_UTS:
+                raise ValueError("Select a supported Indian state or union territory.")
+        return v
+
+    @field_validator("pincode")
+    @classmethod
+    def _pincode(cls, v):
+        if v is not None:
+            v = v.strip()
+            if not PINCODE_PATTERN.fullmatch(v):
+                raise ValueError("Enter a 6-digit pincode.")
+        return v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        v = _blank_to_none(v)
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        return normalize_indian_mobile(v)
+
+    @field_validator("services", "address_line1", "address_line2", "location", "contact_name")
+    @classmethod
+    def _trim_optional_text(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
 
 class ClientCreate(ClientFields):
-    client_code: str
-
-    @field_validator("client_code")
-    @classmethod
-    def _code(cls, v):
-        v = v.strip().upper()
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,29}", v):
-            raise ValueError("Use 2-30 letters, digits, hyphens or underscores (e.g. ACME-01).")
-        return v
+    pass
 
 
 class ClientUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # code, manager and status have dedicated paths
-    client_name: str | None = Field(default=None, min_length=2, max_length=200)
-    address: str | None = Field(default=None, max_length=500)
-    contact_name: str | None = Field(default=None, max_length=150)
-    contact_email: EmailStr | None = None
-    contact_phone: str | None = None
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    @field_validator("address", "contact_name", "contact_email", "contact_phone", mode="before")
+    client_name: str | None = Field(default=None, min_length=2, max_length=200)
+    legal_name: str | None = Field(default=None, min_length=2, max_length=200)
+    gstin: str | None = Field(default=None, max_length=15)
+    address_line1: str | None = Field(default=None, max_length=500,
+                                      validation_alias=AliasChoices("address_line1", "address"))
+    address_line2: str | None = Field(default=None, max_length=500)
+    location: str | None = Field(default=None, max_length=150)
+    zone: str | None = Field(default=None, min_length=1, max_length=20)
+    state: str | None = Field(default=None, max_length=50)
+    pincode: str | None = Field(default=None, max_length=6)
+    email: EmailStr | None = Field(default=None, validation_alias=AliasChoices("email", "contact_email"))
+    phone: str | None = Field(default=None, validation_alias=AliasChoices("phone", "contact_phone"))
+    services: str | None = Field(default=None, max_length=2000)
+    contact_name: str | None = Field(default=None, max_length=150)
+
+    @field_validator("legal_name", "gstin", "address_line1", "address_line2", "location", "zone", "state", "pincode",
+                     "email", "phone", "services", "contact_name", mode="before")
     @classmethod
     def _blank(cls, v):
         return _blank_to_none(v)
 
-    @field_validator("contact_phone")
+    @field_validator("client_name", "legal_name")
+    @classmethod
+    def _name(cls, v):
+        if v is not None:
+            v = v.strip()
+            if len(v) < 2:
+                raise ValueError("Enter at least 2 characters.")
+        return v
+
+    @field_validator("gstin")
+    @classmethod
+    def _gstin(cls, v):
+        if v is not None:
+            v = v.strip().upper()
+            if not GSTIN_PATTERN.fullmatch(v):
+                raise ValueError("Enter a valid 15-character GSTIN.")
+        return v
+
+    @field_validator("zone")
+    @classmethod
+    def _zone(cls, v):
+        if v is not None and v.strip() not in CLIENT_ZONES:
+            raise ValueError("Select a supported zone.")
+        return v.strip() if v is not None else v
+
+    @field_validator("state")
+    @classmethod
+    def _state(cls, v):
+        if v is not None and v.strip() not in INDIAN_STATES_UTS:
+            raise ValueError("Select a supported Indian state or union territory.")
+        return v.strip() if v is not None else v
+
+    @field_validator("pincode")
+    @classmethod
+    def _pincode(cls, v):
+        if v is not None:
+            v = v.strip()
+            if not PINCODE_PATTERN.fullmatch(v):
+                raise ValueError("Enter a 6-digit pincode.")
+        return v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        v = _blank_to_none(v)
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("phone")
     @classmethod
     def _phone(cls, v):
-        return normalize_mobile(v) if v else v
+        return normalize_indian_mobile(v) if v is not None else v
+
+    @field_validator("services", "address_line1", "address_line2", "location", "contact_name")
+    @classmethod
+    def _trim_optional_text(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
 
 class ClientStatusUpdate(BaseModel):
-    status: Literal["ACTIVE", "INACTIVE"]
+    status: str
+
+    @field_validator("status")
+    @classmethod
+    def _status(cls, v):
+        if v not in ("ACTIVE", "INACTIVE"):
+            raise ValueError("Status must be ACTIVE or INACTIVE.")
+        return v
 
 
 class ManagerAssign(BaseModel):
@@ -94,13 +241,27 @@ class PersonBrief(BaseModel):
 
 class ClientOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
     id: int
-    client_code: str
+    client_code: str | None = None
+    reference_no: str | None = None
     client_name: str
+    legal_name: str | None = None
+    gstin: str | None = None
     address: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
+    location: str | None = None
+    zone: str | None = None
+    state: str | None = None
+    pincode: str | None = None
     contact_name: str | None = None
     contact_email: str | None = None
+    email: str | None = None
     contact_phone: str | None = None
+    phone: str | None = None
+    services: str | None = None
+    is_active: bool
     manager_id: int | None = None
     manager: PersonBrief | None = None
     status: str

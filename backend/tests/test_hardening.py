@@ -53,8 +53,11 @@ def test_every_protected_route_rejects_anonymous(method, path):
 LOGOUT = ("POST", f"{API}/auth/logout")
 ANY_AUTH_OK = {("GET", f"{API}/auth/me")}
 SPECIAL = {  # (method, path) -> {role: allowed status codes}
+    # Attendance and messages are open to all three roles; record-level access is tested in their own modules.
     ("GET", f"{API}/clients"): {"MANAGER": {200}, "SUPERVISOR": {403}},
     ("GET", f"{API}/clients/{{client_id}}"): {"MANAGER": {403, 404}, "SUPERVISOR": {403, 404}},
+    ("GET", f"{API}/zones"): {"MANAGER": {200}, "SUPERVISOR": {200}},
+    ("GET", f"{API}/zones/{{zone_id}}"): {"MANAGER": {200}, "SUPERVISOR": {200}},
 }
 
 
@@ -67,6 +70,8 @@ def test_every_admin_route_forbidden_for_non_admins(make_user, role):
         r = c.request(method, concrete(path))
         if (method, path) in ANY_AUTH_OK:
             assert r.status_code == 200
+        elif path.startswith((f"{API}/attendance", f"{API}/messages")):
+            assert r.status_code not in (401, 500), f"{role}: {method} {path} -> {r.status_code}"
         elif (method, path) in SPECIAL:
             assert r.status_code in SPECIAL[(method, path)][role], f"{method} {path} -> {r.status_code}"
         else:

@@ -10,6 +10,7 @@ import { useAuth } from "../hooks/AuthContext";
 import StatusBadge from "../components/StatusBadge";
 import ConfirmDialog from "../components/ConfirmDialog";
 import AssignmentSection from "../components/AssignmentPanels";
+import { ACCEPTED_TEXT, DEV_OUTBOX_TEXT, describeDeliveryError } from "../utils/deliveryErrors";
 import { card, Row } from "../components/ui";
 
 
@@ -68,8 +69,8 @@ export default function UserDetailPage() {
   const { user, invitation: inv, assignments } = data;
   const canRevoke = inv && ["SENT", "SEND_FAILED"].includes(inv.state);
   const deliveryText = (r) => r.delivery.status === "sent"
-    ? { ok: true, text: r.delivery.provider === "dev_outbox" ? "Invitation saved to the development outbox (not emailed)." : "Invitation accepted by the email provider." }
-    : { ok: false, text: `Invitation created but email delivery failed (${r.delivery.error}). You can retry.` };
+    ? { ok: true, text: r.delivery.provider === "dev_outbox" ? DEV_OUTBOX_TEXT : `${ACCEPTED_TEXT} It may take a few minutes to arrive.` }
+    : { ok: false, text: `Invitation created, but the email was not sent. ${describeDeliveryError(r.delivery.error)} (Reference: ${r.delivery.error})` };
   const btn = "rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50";
 
   return (

@@ -8,12 +8,15 @@ import * as authService from "./services/authService";
 import * as users from "./services/userService";
 import * as clients from "./services/clientService";
 import * as assign from "./services/assignmentService";
+import * as zones from "./services/zoneService";
 import { createClientSchema } from "./schemas/clientSchemas";
+import { INDIAN_STATES_UTS } from "./constants/clientOptions";
 
 vi.mock("./services/authService");
 vi.mock("./services/userService");
 vi.mock("./services/clientService");
 vi.mock("./services/assignmentService");
+vi.mock("./services/zoneService");
 
 const admin = { csrf_token: "t", user: { id: 1, full_name: "Root", employee_id: "EMP0001", role: "ADMIN" } };
 const mgr = (id, name) => ({ id, employee_id: `EMP000${id}`, full_name: name, role: "MANAGER", status: "ACTIVE" });
@@ -29,15 +32,25 @@ beforeEach(() => {
   authService.getMe.mockResolvedValue(admin);
   users.listUsers.mockResolvedValue(list([]));
   clients.listClients.mockResolvedValue(list([]));
+  zones.listZones.mockResolvedValue({ items: ["Zone A", "Zone B", "Zone C"].map((name, index) => ({ id: index + 1, name })) });
   assign.getAssignments.mockResolvedValue({ history: [], assignments: {} });
 });
 
-test("client schema validates", () => {
-  const ok = { client_code: "acme-01", client_name: "Acme", address: "", contact_email: "", contact_phone: "" };
-  expect(createClientSchema.safeParse(ok).success).toBe(true);
-  expect(createClientSchema.safeParse({ ...ok, client_code: "!" }).success).toBe(false);
-  expect(createClientSchema.safeParse({ ...ok, contact_email: "bad" }).success).toBe(false);
+test("create client schema normalizes values and validates GSTIN, pincode, phone and required zone", () => {
+  const ok = { client_name: "Acme", legal_name: "Acme Legal", gstin: "27aaacr1234a1z5", reference_no: "ACME-01",
+    address_line1: "", address_line2: "", location: "", zone: "Zone A", state: "", pincode: "", email: "", phone: "(987) 654-3210",
+    is_active: true, services: "" };
+  const parsed = createClientSchema.safeParse(ok);
+  expect(parsed.success).toBe(true);
+  expect(parsed.data.gstin).toBe("27AAACR1234A1Z5");
+  expect(parsed.data.phone).toBe("9876543210");
+  expect(createClientSchema.safeParse({ ...ok, gstin: "not-a-gstin" }).success).toBe(false);
+  expect(createClientSchema.safeParse({ ...ok, pincode: "12345" }).success).toBe(false);
+  expect(createClientSchema.safeParse({ ...ok, phone: "12345" }).success).toBe(false);
+  expect(createClientSchema.safeParse({ ...ok, zone: "" }).success).toBe(false);
+  expect(createClientSchema.safeParse({ ...ok, email: "bad" }).success).toBe(false);
   expect(createClientSchema.safeParse({ ...ok, client_name: "A" }).success).toBe(false);
+  expect(createClientSchema.safeParse({ ...ok, legal_name: "A" }).success).toBe(false);
 });
 
 test("client list shows manager / unassigned, searches and opens create page", async () => {
@@ -48,7 +61,7 @@ test("client list shows manager / unassigned, searches and opens create page", a
   await userEvent.type(screen.getByLabelText("Search clients"), "zed{enter}");
   await waitFor(() => expect(clients.listClients).toHaveBeenLastCalledWith(expect.objectContaining({ q: "zed", page: 1 })));
   await userEvent.click(screen.getByRole("button", { name: /create client/i }));
-  expect(await screen.findByRole("heading", { name: "Create Client" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Add Client" })).toBeInTheDocument();
 });
 
 test("client list empty state", async () => {
@@ -56,17 +69,83 @@ test("client list empty state", async () => {
   expect(await screen.findByText(/No clients yet/)).toBeInTheDocument();
 });
 
-test("duplicate client code shown beside the field; success opens the client", async () => {
-  clients.createClient.mockRejectedValueOnce({ status: 409, code: "duplicate_client_code", message: "dup", fields: [] });
+test("Add Client loads its zone options from the canonical zone API and defaults to Active", async () => {
   renderAt("/clients/new");
-  await userEvent.type(await screen.findByLabelText("Client code"), "ACME");
-  await userEvent.type(screen.getByLabelText("Client name"), "Acme Ltd");
-  await userEvent.click(screen.getByRole("button", { name: "CREATE CLIENT" }));
-  expect(await screen.findByText("A client with this code already exists.")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Add Client" })).toBeInTheDocument();
+  for (const label of [/Client Name/, /Legal Name/, /Zone/, /Phone/]) expect(screen.getByLabelText(label)).toBeRequired();
+  for (const label of ["GSTIN", "Reference No", "Address Line 1", "Address Line 2", "Location", "State", "Pincode", "Email", "Services"])
+    expect(screen.getByLabelText(label)).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Assigned To/i)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Client code/i)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Active")).toBeChecked();
+  const zone = screen.getByLabelText(/Zone/);
+  await screen.findByRole("option", { name: "Zone A" });
+  for (const option of ["Zone A", "Zone B", "Zone C"]) expect(within(zone).getByRole("option", { name: option })).toBeInTheDocument();
+  expect(zones.listZones).toHaveBeenCalled();
+  const state = screen.getByLabelText("State");
+  for (const option of INDIAN_STATES_UTS) expect(within(state).getByRole("option", { name: option })).toBeInTheDocument();
+});
+
+async function fillClientRequiredFields() {
+  await screen.findByRole("option", { name: "Zone B" });
+  await userEvent.type(screen.getByLabelText(/Client Name/), "Acme Ltd");
+  await userEvent.type(screen.getByLabelText(/Legal Name/), "Acme Legal Private Limited");
+  await userEvent.selectOptions(screen.getByLabelText(/Zone/), "Zone B");
+  await userEvent.type(screen.getByLabelText(/Phone/), "9876543210");
+}
+
+test("required validation preserves input; successful save sends the new payload and returns to the list", async () => {
+  renderAt("/clients/new");
+  await screen.findByRole("heading", { name: "Add Client" });
+  await userEvent.click(screen.getByRole("button", { name: "Save Client" }));
+  expect(await screen.findByText("Enter the client name.")).toBeInTheDocument();
+  expect(clients.createClient).not.toHaveBeenCalled();
+
+  await fillClientRequiredFields();
+  await userEvent.type(screen.getByLabelText("GSTIN"), "27aaacr1234a1z5");
+  await userEvent.type(screen.getByLabelText("Reference No"), "ACME-01");
+  await userEvent.type(screen.getByLabelText("Email"), "  OFFICE@EXAMPLE.COM  ");
   clients.createClient.mockResolvedValueOnce(client());
-  clients.getClient.mockResolvedValue({ client: client(), supervisors: [] });
-  await userEvent.click(screen.getByRole("button", { name: "CREATE CLIENT" }));
-  expect(await screen.findByRole("heading", { name: "Acme Ltd" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Save Client" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Client created successfully.");
+  expect(await screen.findByRole("heading", { name: "Client Management" })).toBeInTheDocument();
+  expect(clients.createClient).toHaveBeenCalledWith(expect.objectContaining({
+    client_name: "Acme Ltd", legal_name: "Acme Legal Private Limited", reference_no: "ACME-01", gstin: "27AAACR1234A1Z5",
+    zone: "Zone B", email: "office@example.com", phone: "9876543210", is_active: true,
+  }));
+  const payload = clients.createClient.mock.calls[0][0];
+  expect(payload).not.toHaveProperty("assigned_to");
+  expect(payload).not.toHaveProperty("client_code");
+  expect(payload).not.toHaveProperty("id");
+});
+
+test("duplicate reference number and API errors are shown without a success notice", async () => {
+  clients.createClient.mockRejectedValueOnce({ status: 409, code: "duplicate_client_code", message: "duplicate", fields: [] });
+  renderAt("/clients/new");
+  await screen.findByRole("heading", { name: "Add Client" });
+  await fillClientRequiredFields();
+  await userEvent.type(screen.getByLabelText("Reference No"), "ACME-01");
+  await userEvent.click(screen.getByRole("button", { name: "Save Client" }));
+  expect(await screen.findByText("A client with this reference number already exists.")).toBeInTheDocument();
+  expect(screen.queryByText("Client created successfully.")).not.toBeInTheDocument();
+  clients.createClient.mockRejectedValueOnce({ status: 0, code: "network_error", message: "Cannot reach the server.", fields: [] });
+  await userEvent.click(screen.getByRole("button", { name: "Save Client" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the server.");
+});
+
+test("saving disables the submit button and prevents duplicate requests", async () => {
+  let finishRequest;
+  clients.createClient.mockImplementationOnce(() => new Promise((resolve) => { finishRequest = resolve; }));
+  renderAt("/clients/new");
+  await screen.findByRole("heading", { name: "Add Client" });
+  await fillClientRequiredFields();
+  const save = screen.getByRole("button", { name: "Save Client" });
+  await userEvent.click(save);
+  const saving = await screen.findByRole("button", { name: "Saving…" });
+  expect(saving).toBeDisabled();
+  expect(clients.createClient).toHaveBeenCalledTimes(1);
+  finishRequest(client());
+  expect(await screen.findByRole("status")).toHaveTextContent("Client created successfully.");
 });
 
 describe("client detail", () => {

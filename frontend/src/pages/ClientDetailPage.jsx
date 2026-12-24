@@ -10,22 +10,44 @@ import { useAsync } from "../hooks/useAsync";
 import StatusBadge from "../components/StatusBadge";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { btn, card, conflictMessage, primary, Row, select } from "../components/ui";
+import { INDIAN_STATES_UTS } from "../constants/clientOptions";
+import { listZones } from "../services/zoneService";
+
+const EDIT_FIELDS = [
+  ["client_name", "Client name", "text", true], ["legal_name", "Legal name", "text", true],
+  ["gstin", "GSTIN", "text", true], ["address_line1", "Address line 1", "text", true],
+  ["address_line2", "Address line 2", "text", true], ["location", "Location", "text", false],
+  ["zone", "Zone", "select", false], ["state", "State", "select", false], ["pincode", "Pincode", "text", false],
+  ["email", "Email", "email", false], ["phone", "Phone", "tel", false], ["services", "Services", "textarea", true],
+  ["contact_name", "Contact name", "text", false],
+];
 
 function EditForm({ client, onSaved, onCancel }) {
   const [err, setErr] = useState(null);
+  const zones = useAsync(useCallback(listZones, []));
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(editClientSchema),
-    defaultValues: { client_name: client.client_name, address: client.address || "", contact_name: client.contact_name || "",
-      contact_email: client.contact_email || "", contact_phone: client.contact_phone || "" },
+    defaultValues: { client_name: client.client_name, legal_name: client.legal_name || "", gstin: client.gstin || "",
+      address_line1: client.address_line1 ?? client.address ?? "", address_line2: client.address_line2 || "",
+      location: client.location || "", zone: client.zone || "", state: client.state || "", pincode: client.pincode || "",
+      email: client.email ?? client.contact_email ?? "", phone: client.phone ?? client.contact_phone ?? "",
+      services: client.services || "", contact_name: client.contact_name || "" },
   });
   const f = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm";
   return (
-    <form onSubmit={handleSubmit(async (v) => { try { await clientApi.updateClient(client.id, v); onSaved(); } catch (e) { setErr(e.message); } })} noValidate className="space-y-3">
-      {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
-      {[["client_name", "Client name"], ["address", "Address"], ["contact_name", "Contact name"], ["contact_email", "Contact email"], ["contact_phone", "Contact phone"]].map(([n, l]) => (
-        <div key={n}><label htmlFor={`c_${n}`} className="text-sm font-medium">{l}</label>
-          <input id={`c_${n}`} className={f} {...register(n)} />{errors[n] && <p className="text-sm text-red-600">{errors[n].message}</p>}</div>))}
-      <div className="flex gap-2"><button disabled={isSubmitting} className={primary}>Save changes</button><button type="button" onClick={onCancel} className={btn}>Cancel</button></div>
+    <form onSubmit={handleSubmit(async (v) => { try { await clientApi.updateClient(client.id, v); onSaved(); } catch (e) { setErr(e.message); } })} noValidate className="grid gap-3 sm:grid-cols-2">
+      {err && <p role="alert" className="text-sm text-red-700 sm:col-span-2">{err}</p>}
+      {EDIT_FIELDS.map(([n, label, type, wide]) => <div key={n} className={wide ? "sm:col-span-2" : ""}>
+        <label htmlFor={`c_${n}`} className="text-sm font-medium">{label}</label>
+        {type === "select" ? <select id={`c_${n}`} className={`${f} bg-white`} disabled={n === "zone" && !zones.data} {...register(n)}>
+          <option value="">{n === "zone" ? "Select Zone" : "Select State"}</option>
+          {(n === "zone" ? (zones.data?.items ?? []).map((zone) => zone.name) : INDIAN_STATES_UTS).map((option) => <option key={option} value={option}>{option}</option>)}
+        </select> : type === "textarea" ? <textarea id={`c_${n}`} rows={4} className={f} {...register(n)} />
+          : <input id={`c_${n}`} type={type} className={f} {...register(n)} />}
+        {n === "zone" && zones.error && <p role="alert" className="text-sm text-red-600">Could not load zones. <button type="button" className="underline" onClick={zones.retry}>Retry</button></p>}
+        {errors[n] && <p role="alert" className="text-sm text-red-600">{errors[n].message}</p>}
+      </div>)}
+      <div className="flex gap-2 sm:col-span-2"><button disabled={isSubmitting} className={primary}>Save changes</button><button type="button" onClick={onCancel} className={btn}>Cancel</button></div>
     </form>
   );
 }
@@ -66,8 +88,14 @@ export default function ClientDetailPage() {
           <h2 className="font-semibold">Details</h2>
           {editing ? <div className="mt-3"><EditForm client={c} onCancel={() => setEditing(false)} onSaved={() => { setNotice({ ok: true, text: "Client updated." }); setEditing(false); retry(); }} /></div> : (
             <dl className="mt-2 divide-y">
-              <Row label="Client code">{c.client_code}</Row><Row label="Address">{c.address || "—"}</Row>
-              <Row label="Contact">{c.contact_name || "—"}</Row><Row label="Email">{c.contact_email || "—"}</Row><Row label="Phone">{c.contact_phone || "—"}</Row>
+              <Row label="Reference No">{c.reference_no || c.client_code || "—"}</Row>
+              <Row label="Legal Name">{c.legal_name || "—"}</Row><Row label="GSTIN">{c.gstin || "—"}</Row>
+              <Row label="Address Line 1">{c.address_line1 || c.address || "—"}</Row><Row label="Address Line 2">{c.address_line2 || "—"}</Row>
+              <Row label="Location">{c.location || "—"}</Row><Row label="Zone">{c.zone || "—"}</Row>
+              <Row label="State">{c.state || "—"}</Row><Row label="Pincode">{c.pincode || "—"}</Row>
+              <Row label="Contact">{c.contact_name || "—"}</Row><Row label="Email">{c.email || c.contact_email || "—"}</Row>
+              <Row label="Phone">{c.phone || c.contact_phone || "—"}</Row>
+              <Row label="Services">{c.services ? <span className="whitespace-pre-wrap">{c.services}</span> : "—"}</Row>
             </dl>)}
           {!editing && <div className="mt-3 flex gap-2"><button className={btn} onClick={() => setEditing(true)}>Edit details</button>
             {c.status === "ACTIVE"

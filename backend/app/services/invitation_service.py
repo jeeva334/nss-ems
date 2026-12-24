@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, update
@@ -12,6 +13,9 @@ from app.core.security import enforce_password_policy, generate_token, hash_pass
 from app.models import Invitation, User
 from app.schemas.user import DeliveryOut, InvitationOut
 from app.services import audit_service, email_service
+
+
+log = logging.getLogger("invitations")
 
 
 def _now() -> datetime:
@@ -65,20 +69,32 @@ def issue(db: Session, user: User, actor_id: int) -> tuple[Invitation, str]:
 def deliver(db: Session, user: User, inv: Invitation, token: str, actor_id: int) -> DeliveryOut:
     """Sends AFTER the invitation row is committed, so a provider failure never loses the account."""
     s = get_settings()
-    sender = email_service.get_email_sender()
-    link = f"{s.frontend_base_url.rstrip('/')}/activate#token={token}"  # fragment: never sent to servers/logs
+    provider, message_id, error = s.email_provider, None, None
+    link = f"{s.frontend_base_url}/activate#token={token}"  # fragment: never sent to servers/logs
     try:
-        sender.send(user.email, "Activate your Manpower Portal account",
-                    email_service.render_invitation(user.full_name, link, s.invitation_ttl_hours))
+        sender = email_service.get_email_sender()
+        provider = sender.provider
+        message_id = sender.send(user.email, email_service.INVITATION_SUBJECT,
+                                 email_service.render_invitation(user.full_name, link, s.invitation_ttl_hours),
+                                 text=email_service.render_invitation_text(user.full_name, link, s.invitation_ttl_hours))
     except email_service.EmailDeliveryError as e:
-        inv.send_error = e.code[:300]
-        audit_service.record(db, "invitation.send_failed", actor_id, "user", user.id, {"error": e.code})
+        error = e.code
+    except Exception as e:  # never let an unexpected sender bug turn a created account into a 500
+        error = "email_unexpected_error"
+        log.error("unexpected email error type=%s", type(e).__name__)  # type only: messages can carry content
+    if error:
+        log.warning("invitation email failed provider=%s code=%s", provider, error)  # code only: no address, link or provider text
+        inv.send_error = error[:300]
+        audit_service.record(db, "invitation.send_failed", actor_id, "user", user.id, {"error": error, "provider": provider})
         db.commit()
-        return DeliveryOut(status="failed", provider=sender.provider, error=e.code)
+        return DeliveryOut(status="failed", provider=provider, error=error)
     inv.sent_at, inv.send_error = _now(), None
-    audit_service.record(db, "invitation.sent", actor_id, "user", user.id, {"provider": sender.provider})
+    meta = {"provider": provider}
+    if message_id:
+        meta["message_id"] = message_id  # provider reference for support lookups; not a secret
+    audit_service.record(db, "invitation.sent", actor_id, "user", user.id, meta)
     db.commit()
-    return DeliveryOut(status="sent", provider=sender.provider)
+    return DeliveryOut(status="sent", provider=provider)
 
 
 def issue_and_send(db: Session, user: User, actor_id: int):

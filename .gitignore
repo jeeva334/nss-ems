@@ -5,3 +5,7 @@ node_modules/
 dist/
 *.pyc
 .dev_outbox/
+backend/private/message-attachments/
+.pytest_cache/
+.env.*
+!.env.example

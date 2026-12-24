@@ -1,7 +1,7 @@
 # Manpower Outsourcing Employee Management Portal
 
-Status: **Stage 5 complete** (hardening, audit viewer, E2E) on top of Stages 1-4.
-Not yet implemented: Stage 6 (production build config, deployment/backup/rollback docs, least-privilege DB role, `_headers`).
+Status: **Stage 5 complete + real email delivery** (hardening, audit viewer, E2E) on top of Stages 1-4.
+Cloud deployment instructions for Cloudflare Pages, Render, and Supabase PostgreSQL are in [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md). Production use still needs durable attachment storage and a reviewed backup/recovery setup.
 
 ## Stage 5: hardening, audit, E2E
 - **Audit viewer**: `GET /audit-logs` (Admin only; filter by action prefix, actor, target, date range; paginated) and an
@@ -41,6 +41,51 @@ Decisions / rules
   clean 409 (`conflict`). The composite foreign keys remain the last line of defence.
 - Manager UI: assign *unassigned* clients, remove clients, map/unmap Supervisors. Moving a client that already has a
   Manager happens only from the client page (explicit reassignment dialog).
+
+## Windows quick start (CMD)
+Prerequisites: Python 3.10+, Node.js 20+, PostgreSQL 14+ (with `psql` on PATH).
+```bat
+:: --- one-time database setup (enter your postgres password when asked) ---
+psql -U postgres -c "CREATE DATABASE manpower_dev;"
+psql -U postgres -c "CREATE DATABASE manpower_test;"
+
+:: --- backend (CMD window 1) ---
+cd manpower-portal\backend
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+copy .env.example .env
+notepad .env
+:: fill in DATABASE_URL, SECRET_KEY, RESEND_API_KEY, EMAIL_FROM (see docs\email-setup.md), then save
+alembic upgrade head
+python -m scripts.bootstrap_admin
+uvicorn app.main:app --reload --port 8000
+
+:: --- frontend (CMD window 2) ---
+cd manpower-portal\frontend
+npm install
+npm run dev
+:: open http://localhost:5173
+```
+Run the tests (backend needs the `manpower_test` database; set `TEST_DATABASE_URL` in `.env`; tests never send real email):
+```bat
+cd manpower-portal\backend && .venv\Scripts\activate && python -m pytest -q
+cd manpower-portal\frontend && npm test
+```
+After editing `.env`, stop the backend (Ctrl+C) and start it again; `--reload` does not watch `.env`.
+
+## Email delivery (Resend)
+Invitations are sent as real email through Resend when `EMAIL_PROVIDER=resend`. **Full guide, Windows commands and
+troubleshooting table: [`docs/email-setup.md`](docs/email-setup.md).**
+- Settings (backend `.env` only): `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM`, `FRONTEND_BASE_URL`, `INVITATION_TTL_HOURS`.
+- Startup validation: the backend refuses to start with a missing/placeholder key or sender, a malformed
+  `FRONTEND_BASE_URL`, or an unknown provider. It never silently falls back to the development outbox. Error text never
+  contains secret values.
+- A provider failure never loses the account: the user stays *Pending*, the failure is stored as a sanitized code, and the
+  Admin can resend. The UI says "accepted by the email provider" only when Resend returned a message id, and never claims
+  the message reached an inbox.
+- Tests use `httpx.MockTransport` and a network guard; a real email can never be sent by the test suite.
 
 ## Users & invitations (Stage 3)
 Admin-only endpoints: `GET/POST /users`, `GET/PATCH /users/{id}`, `PATCH /users/{id}/status`,
@@ -97,4 +142,7 @@ GET /api/v1/health/live, GET /api/v1/health/ready (checks PostgreSQL).
 
 ## Architecture notes
 Modular monolith. Routes thin; logic in services (later stages). JSON logs with
-X-Request-ID correlation. Migrations are run explicitly, never on startup.
+X-Request-ID correlation. Migrations run explicitly in local development and on startup in the Render demo container.
+# Employee Management
+
+See [docs/employee-management.md](docs/employee-management.md) for employee access rules, encrypted identifier setup, migration, and rollback instructions.

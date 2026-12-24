@@ -6,17 +6,20 @@ import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { activateSchema } from "../schemas/userSchemas";
 import { activateAccount } from "../services/userService";
 
+// The token lives in the URL fragment (#token=...), which browsers never send to any server.
+const readTokenFromHash = () => new URLSearchParams(window.location.hash.slice(1)).get("token") || "";
+
 export default function ActivatePage() {
-  const [token, setToken] = useState(null);
+  // Read ONCE, as a pure read in the state initialiser. (Reading and clearing inside an effect breaks under
+  // React.StrictMode, which runs effects twice in development: the 2nd run would find the hash already gone.)
+  const [token] = useState(readTokenFromHash);
   const [done, setDone] = useState(false);
   const [serverError, setServerError] = useState(null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(activateSchema) });
 
-  useEffect(() => {  // token lives in the URL fragment (never sent to servers); remove it from the address bar
-    const t = new URLSearchParams(window.location.hash.slice(1)).get("token");
-    setToken(t || "");
-    if (t) window.history.replaceState(null, "", window.location.pathname);
-  }, []);
+  useEffect(() => {  // once read, remove the token from the address bar and browser history entry
+    if (token) window.history.replaceState(null, "", window.location.pathname);
+  }, [token]);
 
   const onSubmit = async (v) => {
     setServerError(null);
@@ -28,7 +31,7 @@ export default function ActivatePage() {
   return (
     <div className="grid min-h-screen place-items-center bg-slate-100 p-4">
       <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        {token === null ? null : done ? (
+        {done ? (
           <div>
             <h1 className="flex items-center gap-2 text-xl font-semibold"><CheckCircle2 className="text-green-600" /> Account activated</h1>
             <p className="mt-2 text-sm text-slate-600">Your password is set. You can sign in now.</p>
