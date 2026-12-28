@@ -6,7 +6,7 @@ const PINCODE = /^[0-9]{6}$/;
 const PHONE = /^[6-9][0-9]{9}$/;
 const phoneDigits = (value) => value.replace(/[\s\-()]/g, "");
 const optionalText = (limit) => z.string().trim().max(limit, `Use ${limit} characters or fewer.`).or(z.literal(""));
-const referenceNo = optionalText(30).refine((value) => !value || /^[A-Za-z0-9][A-Za-z0-9_-]{1,29}$/.test(value), "Use 2-30 letters, digits, hyphens or underscores.");
+const referenceNo = z.string().trim();
 const gstin = z.string().trim().transform((value) => value.toUpperCase())
   .refine((value) => value === "" || GSTIN.test(value), "Enter a valid 15-character GSTIN.");
 const optionalEmail = z.string().trim().transform((value) => value.toLowerCase())
