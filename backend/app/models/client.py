@@ -29,7 +29,10 @@ class Client(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     # Legacy API name retained for clients already using client_code. New forms call this Reference No.
-    client_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    client_code: Mapped[str | None] = mapped_column(
+    String(500),
+    nullable=True
+)
     client_name: Mapped[str] = mapped_column(String(200))
     legal_name: Mapped[str | None] = mapped_column(String(200))
     gstin: Mapped[str | None] = mapped_column(String(15))

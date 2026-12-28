@@ -6,7 +6,9 @@ const PINCODE = /^[0-9]{6}$/;
 const PHONE = /^[6-9][0-9]{9}$/;
 const phoneDigits = (value) => value.replace(/[\s\-()]/g, "");
 const optionalText = (limit) => z.string().trim().max(limit, `Use ${limit} characters or fewer.`).or(z.literal(""));
-const referenceNo = z.string().trim();
+const referenceNo = z.string()
+  .trim()
+  .max(500, "Reference Number cannot exceed 500 characters.");
 const gstin = z.string().trim().transform((value) => value.toUpperCase())
   .refine((value) => value === "" || GSTIN.test(value), "Enter a valid 15-character GSTIN.");
 const optionalEmail = z.string().trim().transform((value) => value.toLowerCase())

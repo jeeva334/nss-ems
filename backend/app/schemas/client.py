@@ -27,18 +27,21 @@ class ClientFields(BaseModel):
     client_name: str = Field(min_length=2, max_length=200)
     legal_name: str = Field(min_length=2, max_length=200)
     # Backward-compatible aliases reuse the existing unique client_code column.
-    reference_no: str | None = Field(default=None, max_length=30,
-                                     validation_alias=AliasChoices("reference_no", "client_code"))
+    reference_no: str | None = Field(
+    default=None,
+    max_length=500,
+    validation_alias=AliasChoices("reference_no", "client_code")
+)
     gstin: str | None = Field(default=None, max_length=15)
     address_line1: str | None = Field(default=None, max_length=500,
-                                       validation_alias=AliasChoices("address_line1", "address"))
+                                    validation_alias=AliasChoices("address_line1", "address"))
     address_line2: str | None = Field(default=None, max_length=500)
     location: str | None = Field(default=None, max_length=150)
     zone: str = Field(min_length=1, max_length=20)
     state: str | None = Field(default=None, max_length=50)
     pincode: str | None = Field(default=None, max_length=6)
     email: EmailStr | None = Field(default=None,
-                                   validation_alias=AliasChoices("email", "contact_email"))
+                                validation_alias=AliasChoices("email", "contact_email"))
     phone: str = Field(validation_alias=AliasChoices("phone", "contact_phone"))
     is_active: bool = True
     services: str | None = Field(default=None, max_length=2000)
@@ -46,7 +49,7 @@ class ClientFields(BaseModel):
     contact_name: str | None = Field(default=None, max_length=150)
 
     @field_validator("reference_no", "gstin", "address_line1", "address_line2", "location", "state", "pincode",
-                     "email", "services", "contact_name", mode="before")
+                "email", "services", "contact_name", mode="before")
     @classmethod
     def _blank(cls, v):
         return _blank_to_none(v)
@@ -59,15 +62,12 @@ class ClientFields(BaseModel):
             raise ValueError("Enter at least 2 characters.")
         return v
 
-    @field_validator("reference_no")
-    @classmethod
-    def _reference(cls, v):
-        if v is None:
-            return v
-        v = v.strip().upper()
-        if len(v) < 2 or not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,29}", v):
-            raise ValueError("Use 2-30 letters, digits, hyphens or underscores.")
+@field_validator("reference_no")
+@classmethod
+def _reference(cls, v):
+    if v is None:
         return v
+    return v.strip()
 
     @field_validator("gstin")
     @classmethod
