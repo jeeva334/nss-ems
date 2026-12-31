@@ -28,8 +28,7 @@ export const createClientSchema = z.object({
   state: z.enum(INDIAN_STATES_UTS).or(z.literal("")),
   pincode: z.string().trim().refine((value) => value === "" || PINCODE.test(value), "Enter a 6-digit pincode."),
   email: optionalEmail,
-  phone: z.string().trim().refine((value) => PHONE.test(phoneDigits(value)), "Enter a valid 10-digit Indian mobile number.")
-    .transform(phoneDigits),
+  phone: optionalPhone,
   is_active: z.boolean(),
   services: optionalText(2000),
 });
@@ -38,6 +37,7 @@ export const editClientSchema = z.object({
   client_name: z.string().trim().min(2, "Enter the client name.").max(200),
   legal_name: optionalText(200),
   gstin,
+  reference_no: referenceNo,
   address_line1: optionalText(500),
   address_line2: optionalText(500),
   location: optionalText(150),

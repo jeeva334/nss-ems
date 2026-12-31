@@ -139,10 +139,19 @@ export default function CreateClientPage() {
               <input id="email" type="email" autoComplete="email" placeholder="email@example.com" aria-invalid={!!errors.email}
                 aria-describedby={errors.email ? "email-error" : undefined} className={input} {...register("email")} />
             </Field>
-            <Field name="phone" label="Phone" required error={errors.phone} className="xl:col-span-2">
-              <input id="phone" type="tel" inputMode="tel" autoComplete="tel-national" placeholder="10-digit mobile number" required aria-required="true"
-                aria-invalid={!!errors.phone} aria-describedby={errors.phone ? "phone-error" : undefined} className={input} {...register("phone")} />
-            </Field>
+            <Field name="phone" label="Mobile Number" error={errors.phone} className="xl:col-span-2">
+  <input
+    id="phone"
+    type="tel"
+    inputMode="tel"
+    autoComplete="tel-national"
+    placeholder="10-digit mobile number (optional)"
+    aria-invalid={!!errors.phone}
+    aria-describedby={errors.phone ? "phone-error" : undefined}
+    className={input}
+    {...register("phone")}
+  />
+</Field>
 
             <div className="flex min-h-10 items-center md:col-span-2 xl:col-span-4">
               <label htmlFor="is_active" className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">

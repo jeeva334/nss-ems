@@ -42,14 +42,17 @@ class ClientFields(BaseModel):
     pincode: str | None = Field(default=None, max_length=6)
     email: EmailStr | None = Field(default=None,
                                 validation_alias=AliasChoices("email", "contact_email"))
-    phone: str = Field(validation_alias=AliasChoices("phone", "contact_phone"))
+    phone: str | None = Field(
+    default=None,
+    validation_alias=AliasChoices("phone", "contact_phone")
+)
     is_active: bool = True
     services: str | None = Field(default=None, max_length=2000)
     # Kept for older API clients; the Add Client form does not collect a contact person.
     contact_name: str | None = Field(default=None, max_length=150)
 
     @field_validator("reference_no", "gstin", "address_line1", "address_line2", "location", "state", "pincode",
-                "email", "services", "contact_name", mode="before")
+                "email", "services", "contact_name", "phone", mode="before")
     @classmethod
     def _blank(cls, v):
         return _blank_to_none(v)
@@ -62,12 +65,12 @@ class ClientFields(BaseModel):
             raise ValueError("Enter at least 2 characters.")
         return v
 
-@field_validator("reference_no")
-@classmethod
-def _reference(cls, v):
-    if v is None:
-        return v
-    return v.strip()
+    @field_validator("reference_no")
+    @classmethod
+    def _reference(cls, v):
+        if v is None:
+            return v
+        return v.strip()
 
     @field_validator("gstin")
     @classmethod
@@ -114,7 +117,7 @@ def _reference(cls, v):
     @field_validator("phone")
     @classmethod
     def _phone(cls, v):
-        return normalize_indian_mobile(v)
+        return normalize_indian_mobile(v) if v is not None else None
 
     @field_validator("services", "address_line1", "address_line2", "location", "contact_name")
     @classmethod
