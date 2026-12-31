@@ -57,6 +57,7 @@ def test_relogin_rotates_session(client, make_user, db):
     first = client.cookies.get("mp_session")
     login(client, u.email)
     assert client.cookies.get("mp_session") != first
+    client.cookies.clear()
     client.cookies.set("mp_session", first)
     assert client.get("/api/v1/auth/me").status_code == 401
 

@@ -1,5 +1,18 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { LayoutDashboard, Users, Building2, Menu, X, LogOut, ScrollText, MapPin, UserRound, CalendarDays, MessageCircle } from "lucide-react";
+import {
+  LayoutDashboard,
+  Users,
+  Building2,
+  Menu,
+  X,
+  LogOut,
+  ScrollText,
+  MapPin,
+  UserRound,
+  CalendarDays,
+  MessageCircle,
+  Settings2,
+} from "lucide-react";
 import { useAuth } from "../hooks/AuthContext";
 import { useEffect, useState } from "react";
 import { getUnreadMessageCount } from "../services/messageService";
@@ -10,6 +23,12 @@ const NAV = [
   { to: "/clients", label: "Client Management", icon: Building2, roles: ["ADMIN"] },
   { to: "/employees", label: "Employees", icon: UserRound, roles: ["ADMIN"] },
   { to: "/zones", label: "Zone Management", icon: MapPin, roles: ["ADMIN", "MANAGER", "SUPERVISOR"] },
+  {
+  to: "/configuration",
+  label: "Configuration",
+  icon: Settings2,
+  roles: ["ADMIN"],
+},
   { to: "/messages", label: "Messages", icon: MessageCircle, roles: ["ADMIN", "MANAGER", "SUPERVISOR"] },
   { to: "/attendance", label: "Attendance", icon: CalendarDays, roles: ["ADMIN", "MANAGER", "SUPERVISOR"] },
   { to: "/audit", label: "Audit Log", icon: ScrollText, roles: ["ADMIN"] },

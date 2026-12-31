@@ -28,6 +28,9 @@ export default function CreateClientPage() {
   const [formError, setFormError] = useState(null);
   const submitLock = useRef(false);
   const zones = useAsync(listZones);
+  const activeZones = (zones.data?.items ?? []).filter(
+  (zone) => zone.is_active
+);
   const { register, handleSubmit, setError, formState: { errors, isSubmitting, isDirty, isSubmitSuccessful } } = useForm({
     resolver: zodResolver(createClientSchema),
     defaultValues: {
@@ -121,10 +124,31 @@ export default function CreateClientPage() {
                 aria-describedby={errors.location ? "location-error" : undefined} className={input} {...register("location")} />
             </Field>
             <Field name="zone" label="Zone" required error={errors.zone}>
-              <select id="zone" required aria-required="true" disabled={zones.loading || !zones.data} aria-invalid={!!errors.zone} aria-describedby={errors.zone ? "zone-error" : undefined} className={input} {...register("zone")}>
-                <option value="">{zones.loading ? "Loading zones…" : "Select Zone"}</option>{(zones.data?.items ?? []).map((zone) => <option key={zone.id} value={zone.name}>{zone.name}</option>)}
-              </select>
-            </Field>
+  <select
+    id="zone"
+    required
+    aria-required="true"
+    disabled={zones.loading || !zones.data || activeZones.length === 0}
+    aria-invalid={!!errors.zone}
+    aria-describedby={errors.zone ? "zone-error" : undefined}
+    className={input}
+    {...register("zone")}
+  >
+    <option value="">
+      {zones.loading
+        ? "Loading zones…"
+        : activeZones.length === 0
+          ? "No active zones available"
+          : "Select Zone"}
+    </option>
+
+    {activeZones.map((zone) => (
+      <option key={zone.id} value={zone.name}>
+        {zone.name}
+      </option>
+    ))}
+  </select>
+</Field>
             <Field name="state" label="State" error={errors.state}>
               <select id="state" autoComplete="address-level1" aria-invalid={!!errors.state} aria-describedby={errors.state ? "state-error" : undefined} className={input} {...register("state")}>
                 <option value="">Select State</option>{INDIAN_STATES_UTS.map((state) => <option key={state} value={state}>{state}</option>)}

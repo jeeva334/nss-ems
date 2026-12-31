@@ -13,6 +13,7 @@ import ClientListPage from "./pages/ClientListPage";
 import CreateClientPage from "./pages/CreateClientPage";
 import ClientDetailPage from "./pages/ClientDetailPage";
 import ZoneManagementPage from "./pages/ZoneManagementPage";
+import ConfigurationPage from "./pages/ConfigurationPage";
 import ZoneDetailsPage from "./pages/ZoneDetailsPage";
 import EditZonePage from "./pages/EditZonePage";
 import EmployeeListPage from "./pages/EmployeeListPage";
@@ -34,6 +35,7 @@ export default function App() {
             <Route path="users/new" element={<CreateUserPage />} />
             <Route path="users/:id" element={<UserDetailPage />} />
             <Route path="audit" element={<AuditLogPage />} />
+            <Route path="configuration" element={<ConfigurationPage />} />
             <Route path="clients" element={<ClientListPage />} />
             <Route path="clients/new" element={<CreateClientPage />} />
             <Route path="clients/:id" element={<ClientDetailPage />} />

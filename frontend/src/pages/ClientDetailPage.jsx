@@ -15,6 +15,7 @@ import { listZones } from "../services/zoneService";
 
 const EDIT_FIELDS = [
   ["client_name", "Client name", "text", true], ["legal_name", "Legal name", "text", true],
+  ["reference_no", "Reference No", "text", false],
   ["gstin", "GSTIN", "text", true], ["address_line1", "Address line 1", "text", true],
   ["address_line2", "Address line 2", "text", true], ["location", "Location", "text", false],
   ["zone", "Zone", "select", false], ["state", "State", "select", false], ["pincode", "Pincode", "text", false],
@@ -25,9 +26,12 @@ const EDIT_FIELDS = [
 function EditForm({ client, onSaved, onCancel }) {
   const [err, setErr] = useState(null);
   const zones = useAsync(useCallback(listZones, []));
+  const availableZones = (zones.data?.items ?? []).filter(
+  (zone) => zone.is_active || zone.name === client.zone
+);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(editClientSchema),
-    defaultValues: { client_name: client.client_name, legal_name: client.legal_name || "", gstin: client.gstin || "",
+    defaultValues: { client_name: client.client_name, reference_no: client.reference_no ?? client.client_code ?? "",legal_name: client.legal_name || "", gstin: client.gstin || "",
       address_line1: client.address_line1 ?? client.address ?? "", address_line2: client.address_line2 || "",
       location: client.location || "", zone: client.zone || "", state: client.state || "", pincode: client.pincode || "",
       email: client.email ?? client.contact_email ?? "", phone: client.phone ?? client.contact_phone ?? "",
@@ -37,16 +41,59 @@ function EditForm({ client, onSaved, onCancel }) {
   return (
     <form onSubmit={handleSubmit(async (v) => { try { await clientApi.updateClient(client.id, v); onSaved(); } catch (e) { setErr(e.message); } })} noValidate className="grid gap-3 sm:grid-cols-2">
       {err && <p role="alert" className="text-sm text-red-700 sm:col-span-2">{err}</p>}
-      {EDIT_FIELDS.map(([n, label, type, wide]) => <div key={n} className={wide ? "sm:col-span-2" : ""}>
-        <label htmlFor={`c_${n}`} className="text-sm font-medium">{label}</label>
-        {type === "select" ? <select id={`c_${n}`} className={`${f} bg-white`} disabled={n === "zone" && !zones.data} {...register(n)}>
-          <option value="">{n === "zone" ? "Select Zone" : "Select State"}</option>
-          {(n === "zone" ? (zones.data?.items ?? []).map((zone) => zone.name) : INDIAN_STATES_UTS).map((option) => <option key={option} value={option}>{option}</option>)}
-        </select> : type === "textarea" ? <textarea id={`c_${n}`} rows={4} className={f} {...register(n)} />
-          : <input id={`c_${n}`} type={type} className={f} {...register(n)} />}
-        {n === "zone" && zones.error && <p role="alert" className="text-sm text-red-600">Could not load zones. <button type="button" className="underline" onClick={zones.retry}>Retry</button></p>}
-        {errors[n] && <p role="alert" className="text-sm text-red-600">{errors[n].message}</p>}
-      </div>)}
+    {EDIT_FIELDS.map(([n, label, type, wide]) => (
+  <div key={n} className={wide ? "sm:col-span-2" : ""}>
+    <label htmlFor={`c_${n}`} className="text-sm font-medium">
+      {label}
+    </label>
+
+    {type === "select" ? (
+      <select
+        id={`c_${n}`}
+        className={`${f} bg-white`}
+        disabled={n === "zone" && !zones.data}
+        {...register(n)}
+      >
+        <option value="">
+          {n === "zone" ? "Select Zone" : "Select State"}
+        </option>
+
+        {n === "zone"
+          ? availableZones.map((zone) => (
+              <option key={zone.id} value={zone.name}>
+                {zone.name}
+                {!zone.is_active ? " (Inactive - current assignment)" : ""}
+              </option>
+            ))
+          : INDIAN_STATES_UTS.map((state) => (
+              <option key={state} value={state}>
+                {state}
+              </option>
+            ))}
+      </select>
+    ) : type === "textarea" ? (
+      <textarea
+        id={`c_${n}`}
+        rows={4}
+        className={f}
+        {...register(n)}
+      />
+    ) : (
+      <input
+        id={`c_${n}`}
+        type={type}
+        className={f}
+        {...register(n)}
+      />
+    )}
+
+    {errors[n] && (
+      <p role="alert" className="text-sm text-red-600">
+        {errors[n].message}
+      </p>
+    )}
+  </div>
+))}
       <div className="flex gap-2 sm:col-span-2"><button disabled={isSubmitting} className={primary}>Save changes</button><button type="button" onClick={onCancel} className={btn}>Cancel</button></div>
     </form>
   );

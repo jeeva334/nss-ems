@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.core.constants import CLIENT_ZONES, INDIAN_STATES_UTS
+from app.core.constants import INDIAN_STATES_UTS
 
 GSTIN_PATTERN = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 PINCODE_PATTERN = re.compile(r"^[0-9]{6}$")
@@ -37,9 +37,10 @@ class ClientFields(BaseModel):
                                     validation_alias=AliasChoices("address_line1", "address"))
     address_line2: str | None = Field(default=None, max_length=500)
     location: str | None = Field(default=None, max_length=150)
-    zone: str = Field(min_length=1, max_length=20)
+    zone: str = Field(min_length=1, max_length=100)
     state: str | None = Field(default=None, max_length=50)
     pincode: str | None = Field(default=None, max_length=6)
+    
     email: EmailStr | None = Field(default=None,
                                 validation_alias=AliasChoices("email", "contact_email"))
     phone: str | None = Field(
@@ -70,7 +71,7 @@ class ClientFields(BaseModel):
     def _reference(cls, v):
         if v is None:
             return v
-        return v.strip()
+        return v.strip().upper()
 
     @field_validator("gstin")
     @classmethod
@@ -86,8 +87,8 @@ class ClientFields(BaseModel):
     @classmethod
     def _zone(cls, v):
         v = v.strip()
-        if v not in CLIENT_ZONES:
-            raise ValueError("Select a supported zone.")
+        if not v:
+            raise ValueError("Select a zone.")
         return v
 
     @field_validator("state")
@@ -119,7 +120,7 @@ class ClientFields(BaseModel):
     def _phone(cls, v):
         return normalize_indian_mobile(v) if v is not None else None
 
-    @field_validator("services", "address_line1", "address_line2", "location", "contact_name")
+    @field_validator("reference_no", "services", "address_line1", "address_line2", "location", "contact_name")
     @classmethod
     def _trim_optional_text(cls, v):
         return v.strip() if isinstance(v, str) else v
@@ -139,15 +140,21 @@ class ClientUpdate(BaseModel):
                                       validation_alias=AliasChoices("address_line1", "address"))
     address_line2: str | None = Field(default=None, max_length=500)
     location: str | None = Field(default=None, max_length=150)
-    zone: str | None = Field(default=None, min_length=1, max_length=20)
+    zone: str | None = Field(default=None, min_length=1, max_length=100)
     state: str | None = Field(default=None, max_length=50)
     pincode: str | None = Field(default=None, max_length=6)
     email: EmailStr | None = Field(default=None, validation_alias=AliasChoices("email", "contact_email"))
     phone: str | None = Field(default=None, validation_alias=AliasChoices("phone", "contact_phone"))
     services: str | None = Field(default=None, max_length=2000)
     contact_name: str | None = Field(default=None, max_length=150)
+    reference_no: str | None = Field(
+    default=None,
+    max_length=500,
+    validation_alias=AliasChoices("reference_no", "client_code"),
+)
+    
 
-    @field_validator("legal_name", "gstin", "address_line1", "address_line2", "location", "zone", "state", "pincode",
+    @field_validator("legal_name", "reference_no","gstin", "address_line1", "address_line2", "location", "zone", "state", "pincode",
                      "email", "phone", "services", "contact_name", mode="before")
     @classmethod
     def _blank(cls, v):
@@ -174,9 +181,11 @@ class ClientUpdate(BaseModel):
     @field_validator("zone")
     @classmethod
     def _zone(cls, v):
-        if v is not None and v.strip() not in CLIENT_ZONES:
-            raise ValueError("Select a supported zone.")
-        return v.strip() if v is not None else v
+        if v is not None:
+            v = v.strip()
+            if not v:
+                raise ValueError("Select a zone.")
+        return v
 
     @field_validator("state")
     @classmethod
@@ -205,7 +214,7 @@ class ClientUpdate(BaseModel):
     def _phone(cls, v):
         return normalize_indian_mobile(v) if v is not None else v
 
-    @field_validator("services", "address_line1", "address_line2", "location", "contact_name")
+    @field_validator("reference_no","services", "address_line1", "address_line2", "location", "contact_name")
     @classmethod
     def _trim_optional_text(cls, v):
         return v.strip() if isinstance(v, str) else v

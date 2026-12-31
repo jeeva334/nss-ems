@@ -76,9 +76,19 @@ def list_clients(db: Session, actor: User, q, status, manager_id, unassigned, pa
 def create_client(db: Session, data: ClientCreate, actor: User) -> ClientOut:
     if data.reference_no and db.scalar(select(Client.id).where(Client.client_code == data.reference_no)):
         raise AppError(409, "duplicate_client_code", "A client with this reference number already exists.")
-    zone = db.scalar(select(Zone).where(Zone.name == data.zone))
-    if zone is None:
-        raise AppError(422, "invalid_zone", "Select one of the supported zones.")
+    zone = db.scalar(
+    select(Zone)
+    .where(Zone.name == data.zone)
+    .with_for_update(read=True)
+)
+
+    if zone is None or not zone.is_active:
+        raise AppError(
+        422,
+        "invalid_zone",
+        "Select an active zone."
+    )
+    
     c = Client(
         client_code=data.reference_no,
         client_name=data.client_name,
@@ -104,30 +114,121 @@ def create_client(db: Session, data: ClientCreate, actor: User) -> ClientOut:
     return to_out(c, None)
 
 
-def update_client(db: Session, client: Client, data: ClientUpdate, actor: User) -> ClientOut:
+def update_client(
+    db: Session,
+    client: Client,
+    data: ClientUpdate,
+    actor: User,
+) -> ClientOut:
     changes = data.model_dump(exclude_unset=True)
+
     if not changes:
-        raise AppError(422, "validation_error", "Provide at least one field to update.")
+        raise AppError(
+            422,
+            "validation_error",
+            "Provide at least one field to update.",
+        )
+
     if "client_name" in changes and changes["client_name"] is None:
-        raise AppError(422, "validation_error", "Client name cannot be empty.")
+        raise AppError(
+            422,
+            "validation_error",
+            "Client name cannot be empty.",
+        )
+
     if "legal_name" in changes and changes["legal_name"] is None:
-        raise AppError(422, "validation_error", "Legal name cannot be empty.")
-    fields = {"address_line1": "address", "email": "contact_email", "phone": "contact_phone"}
+        raise AppError(
+            422,
+            "validation_error",
+            "Legal name cannot be empty.",
+        )
+
+    fields = {
+        "address_line1": "address",
+        "email": "contact_email",
+        "phone": "contact_phone",
+    }
+
     mapped_changes = {}
+
     for k, v in changes.items():
         if k == "zone":
-            zone = db.scalar(select(Zone).where(Zone.name == v)) if v is not None else None
+            zone = (
+                db.scalar(
+                    select(Zone)
+                    .where(Zone.name == v)
+                    .with_for_update(read=True)
+                )
+                if v is not None
+                else None
+            )
+
             if v is not None and zone is None:
-                raise AppError(422, "invalid_zone", "Select one of the supported zones.")
+                raise AppError(
+                    422,
+                    "invalid_zone",
+                    "Select a valid zone.",
+                )
+
+            # Allow an existing client to retain its current inactive zone.
+            if (
+                zone is not None
+                and not zone.is_active
+                and (
+                    client.zone_record is None
+                    or client.zone_record.id != zone.id
+                )
+            ):
+                raise AppError(
+                    422,
+                    "inactive_zone",
+                    "Select an active zone.",
+                )
+
             mapped_changes["zone_record"] = zone
+        elif k == "reference_no":
+            duplicate = (
+                db.scalar(
+                    select(Client.id).where(
+                        Client.client_code == v,
+                        Client.id != client.id,
+                    )
+                )
+                if v is not None
+                else None
+            )
+
+            if duplicate:
+                raise AppError(
+                    409,
+                    "duplicate_client_code",
+                    "A client with this reference number already exists.",
+                )
+
+            mapped_changes["client_code"] = v
         else:
-            mapped_changes[fields.get(k, k)] = str(v) if k == "email" and v is not None else v
+            mapped_changes[fields.get(k, k)] = (
+                str(v) if k == "email" and v is not None else v
+            )
+
     for k, v in mapped_changes.items():
         setattr(client, k, v)
-    audit_service.record(db, "client.update", actor.id, "client", client.id, {"fields": sorted(changes)})
-    db.commit()
-    return to_out(client, db.get(User, client.manager_id) if client.manager_id else None)
 
+    audit_service.record(
+        db,
+        "client.update",
+        actor.id,
+        "client",
+        client.id,
+        {"fields": sorted(changes)},
+    )
+
+    db.commit()
+
+    return to_out(
+        client,
+        db.get(User, client.manager_id) if client.manager_id else None,
+    )
 
 def set_status(db: Session, client_id: int, new_status: str, actor: User) -> ClientOut:
     with conflict_guard(db):
